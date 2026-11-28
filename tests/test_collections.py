@@ -105,6 +105,39 @@ class TestScanAndRegister:
         results = scan_and_register(db_conn, gov_tree)
         assert len(results) >= 12  # at least the files we created
 
+    def test_scan_skips_binary_and_non_utf8_files(self, db_conn, gov_tree):
+        """A binary or non-UTF-8 file under a scanned planning path (e.g. a
+        bench photo committed as evidence) must be skipped, not crash the
+        whole collection scan."""
+        evidence = gov_tree / "docs" / "planning" / "chunks" / "phase-9" / "evidence"
+        evidence.mkdir(parents=True)
+        (evidence / "bench-wiring.jpg").write_bytes(b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01" + bytes(range(256)))
+        (evidence / "latin1-notes.md").write_bytes("caf\xe9 r\xe9sum\xe9\n".encode("latin-1"))
+        (evidence / "readme.md").write_text("# Evidence\n")
+        register_ai_dev_governance(db_conn)
+
+        results = scan_and_register(db_conn, gov_tree)
+
+        paths = {r["file_path"] if isinstance(r, dict) else str(r) for r in results}
+        rows = query_documents(db_conn, collection_name=COLLECTION_NAME)
+        registered = {r["file_path"] for r in rows}
+        assert not any(p.endswith("bench-wiring.jpg") for p in registered)
+        assert not any(p.endswith("latin1-notes.md") for p in registered)
+        assert any(p.endswith("evidence/readme.md") for p in registered)
+        assert paths  # the scan itself completed
+
+    def test_scan_skips_binary_board_artifact(self, db_conn, gov_tree):
+        """The governance-board scan path must apply the same binary filter."""
+        board = gov_tree / "docs" / "governance" / "board"
+        (board / "2026-11-27-scan-photo-note.md").write_bytes(b"\xff\xd8\xff\xe0\x00JFIF" + bytes(range(128, 256)))
+        register_ai_dev_governance(db_conn)
+
+        scan_and_register(db_conn, gov_tree)
+
+        registered = {r["file_path"] for r in query_documents(db_conn, collection_name=COLLECTION_NAME)}
+        assert not any(p.endswith("scan-photo-note.md") for p in registered)
+        assert any(p.endswith("phase-posture-meeting-minutes.md") for p in registered)
+
     def test_scan_assigns_correct_types(self, db_conn, gov_tree):
         register_ai_dev_governance(db_conn)
         scan_and_register(db_conn, gov_tree)
@@ -279,6 +312,16 @@ class TestScanAndRegister:
             "copilot-upload-claim-quiescence",
             "fleet-upload-execution-telemetry-proof",
         }
+
+    def test_rescan_survives_card_turning_non_utf8(self, db_conn, card_tree):
+        """The per-scan frontmatter refresh re-reads every registered card; a
+        card that later turns non-UTF-8 must not abort the next scan."""
+        register_ai_dev_governance(db_conn)
+        scan_and_register(db_conn, card_tree)
+        card = card_tree / "tests" / "cards" / "fleet-upload-hil-chain.md"
+        card.write_bytes(b"---\nid: caf\xe9\n---\n")
+
+        scan_and_register(db_conn, card_tree)  # must not raise
 
     def test_test_card_goldens_are_not_registered(self, db_conn, card_tree):
         """Golden shell snapshots live under tests/cards but are generated

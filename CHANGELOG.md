@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.6.4] - 2026-11-27
+
+### Fixed
+- `ai-dev-governance` collection scan no longer aborts on a binary or
+  non-UTF-8 file under a scanned path (for example a photo committed as
+  planning evidence). Such files hold a NUL byte or fail to decode as UTF-8;
+  they are skipped and logged at INFO. Previously the first one raised
+  `UnicodeDecodeError` and the whole collection failed to scan.
+- The same filter now also covers the governance-board scan path
+  (`docs/governance/board/`).
+- The per-scan test-card frontmatter refresh tolerates a registered card that
+  later turns non-UTF-8.
+- `sync` and context assembly decode registered files lossily, so a file
+  that later turns binary is re-hashed instead of crashing them.
+  `register_document` stays strict: registering a binary file explicitly is a
+  caller error.
+
 ## [0.6.3] - 2026-10-07
 
 ### Added

@@ -581,6 +581,17 @@ class TestSync:
         assert result["old_hash"] != result["new_hash"]
         assert result["missing"] is False
 
+    def test_sync_survives_file_turning_binary(self, db_conn, collection, sample_docs):
+        """A registered text file later overwritten with non-UTF-8 bytes must
+        not crash sync; it is re-hashed and its content decoded lossily."""
+        doc_id = register_document(
+            db_conn, "test-collection", sample_docs["doc1"], "spec", "Turns Binary"
+        )
+        sample_docs["doc1"].write_bytes(b"\xff\xd8\xff\xe0\x00\x10JFIF" + bytes(range(128, 256)))
+        result = sync_document(db_conn, doc_id)
+        assert result["changed"] is True
+        assert result["missing"] is False
+
     def test_sync_detects_missing(self, db_conn, collection, sample_docs):
         doc_id = register_document(
             db_conn, "test-collection", sample_docs["doc1"], "spec", "Will Vanish"
@@ -617,6 +628,14 @@ class TestContextAssembly:
         ctx = assemble_context(db_conn, collection_name="test-collection")
         assert "D1" in ctx
         assert "D2" in ctx
+
+    def test_assemble_context_survives_file_turning_binary(self, db_conn, collection, sample_docs):
+        """Context assembly decodes lossily: a registered file that later turns
+        non-UTF-8 must not crash it (SCN-13.1)."""
+        register_document(db_conn, "test-collection", sample_docs["doc1"], "spec", "Turns Binary")
+        sample_docs["doc1"].write_bytes(b"\xff\xd8\xff\xe0\x00JFIF" + bytes(range(128, 256)))
+        ctx = assemble_context(db_conn, collection_name="test-collection")
+        assert "Turns Binary" in ctx
 
     def test_assemble_respects_budget(self, db_conn, collection, tmp_path):
         # Create a large file
