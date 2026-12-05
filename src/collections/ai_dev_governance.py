@@ -224,6 +224,8 @@ def scan_and_register(
     _refresh_test_card_frontmatter_tags(conn, col["collection_id"])
 
     for filepath, doc_type, base_tags in _scan_governance_board(root):
+        if _should_skip_scan_file(filepath, doc_type):
+            continue
         path_str = str(filepath)
         tags = dict(base_tags)
         external_id = _extract_external_id(filepath, doc_type)
@@ -319,6 +321,30 @@ def _glob_dir_recursive(directory: Path) -> list[Path]:
 def _should_skip_scan_file(filepath: Path, doc_type: str) -> bool:
     """Filter helper for generated files under broad governance scan roots."""
     if doc_type == "test-card" and "_golden" in filepath.parts:
+        return True
+    if _is_binary_or_non_utf8(filepath):
+        logger.info("scan: skipping unreadable, binary or non-UTF-8 file %s", filepath)
+        return True
+    return False
+
+
+def _is_binary_or_non_utf8(filepath: Path) -> bool:
+    """True when a file cannot be registered as UTF-8 text.
+
+    Planning trees may hold committed evidence such as photos or archives.
+    Every later read decodes UTF-8, so such a file must be skipped here or it
+    aborts the whole collection scan.
+    """
+    try:
+        data = filepath.read_bytes()
+    except OSError:
+        # Unreadable: skip it here too; the log line names it as a skip, not a decode error.
+        return True
+    if b"\x00" in data:
+        return True
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
         return True
     return False
 
@@ -452,7 +478,9 @@ def _read_yaml_frontmatter(filepath: Path) -> dict[str, str] | None:
                     value = value[1:-1]
                 parsed[key] = value
             return None
-    except OSError:
+    except (OSError, UnicodeDecodeError):
+        # A registered card that later turns non-UTF-8 must not abort the
+        # per-scan frontmatter refresh (SCN-13.1, third scan read site).
         return None
 
 

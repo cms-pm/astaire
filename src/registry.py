@@ -564,7 +564,9 @@ def sync_document(
     if new_hash == old_hash:
         return {**base, "changed": False, "old_hash": old_hash, "new_hash": new_hash, "missing": False}
 
-    content = path.read_text(encoding="utf-8")
+    # Lossy decode: a registered file can later become non-UTF-8 (e.g. replaced
+    # by binary evidence); sync must re-hash it, not abort (SCN-13.1).
+    content = path.read_text(encoding="utf-8", errors="replace")
     token_count = tokens.count_tokens(content)
     fts_body = _content_index_body(col_config, content)
     with transaction(conn) as cur:
@@ -776,7 +778,7 @@ def _assemble_from_docs(
         if not path.exists():
             continue
 
-        content = path.read_text(encoding="utf-8")
+        content = path.read_text(encoding="utf-8", errors="replace")  # see sync_document
         doc_tokens = tokens.count_tokens(content, encoding)
 
         if used_tokens + doc_tokens > token_budget:
